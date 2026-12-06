@@ -75,11 +75,23 @@ export interface SubSection {
  * A single flippable slide. `front` is what the learner sees first;
  * `back` holds the explanation revealed after the flip.
  */
+export type CardType = 'TEXT' | 'QUIZ';
+
 export interface Card {
   id: string;
   subSectionId: string;
+  /** TEXT = classic flashcard; QUIZ = question with radio options graded by the server. */
+  type: CardType;
+  /** QUIZ: the question. */
   front: string;
+  /** QUIZ: empty for learners until the card is answered correctly. */
   back: string;
+  /** QUIZ only: answer options (correct + wrong), in authored order. */
+  options: string[];
+  /** QUIZ only: sent just to the Manage board (`?manage=1`), never to a learner. */
+  correctIndex?: number | null;
+  /** QUIZ only: sent just to the Manage board (`?manage=1`). */
+  explanation?: string | null;
   /** Speaker notes carried over from an imported .pptx slide. */
   notes: string | null;
   /** Bullet points extracted from the source slide, rendered as a list. */
@@ -250,13 +262,35 @@ export interface ReorderCardsInput {
 }
 
 export interface CreateCardInput {
+  /** Defaults to TEXT. */
+  type?: CardType;
   front: string;
-  back: string;
+  /** Required for TEXT. For QUIZ the server composes it from the question, answer and explanation. */
+  back?: string;
   notes?: string | null;
   bullets?: string[];
+  /** QUIZ: 2-6 answer options. */
+  options?: string[];
+  /** QUIZ: index of the correct option. */
+  correctIndex?: number;
+  /** QUIZ: optional explanation shown after a correct answer. */
+  explanation?: string | null;
 }
 
-export type UpdateCardInput = Partial<CreateCardInput> & { order?: number };
+export type UpdateCardInput = Partial<Omit<CreateCardInput, 'type'>> & { order?: number };
+
+export interface CardAnswerResult {
+  correct: boolean;
+  /** Only present when correct. */
+  correctIndex?: number;
+  back?: string;
+  explanation?: string | null;
+  status: CardStatus;
+  xpEarned: number;
+  deckProgress: ProgressSummary;
+  profile: PlayerProfile;
+  newBadges: Badge[];
+}
 
 export interface SubmitQuizInput {
   answers: { questionId: string; selectedIndex: number }[];

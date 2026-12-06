@@ -20,6 +20,8 @@ export function StudyPage() {
   const [progress, setProgress] = useState<ProgressSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  /** Latest graded pick per quiz card; a wrong pick may be replaced by another try. */
+  const [picks, setPicks] = useState<Record<string, { index: number; correct: boolean }>>({});
 
   const toast = useToast();
   const celebrate = useCelebration();
@@ -56,6 +58,8 @@ export function StudyPage() {
   const mark = useCallback(
     async (status: CardStatus, advance: boolean) => {
       if (!current || saving) return;
+      // Quiz cards are passed only by answering correctly, never by self-marking.
+      if (current.type === 'QUIZ' && status === 'KNOWN') return;
       setSaving(true);
 
       try {
@@ -77,6 +81,44 @@ export function StudyPage() {
       }
     },
     [current, saving, flipped, index, cards.length, setProfile, toast, celebrate],
+  );
+
+  const currentPick = current ? picks[current.id] : undefined;
+
+  /** A quiz card has nothing on its back until it has been answered correctly. */
+  const toggleFlip = useCallback(() => {
+    if (current?.type === 'QUIZ' && !current.back) return;
+    setFlipped((f) => !f);
+  }, [current]);
+
+  /** Server-side grading: a wrong answer reveals nothing; a correct one marks the card passed. */
+  const answer = useCallback(
+    async (optionIndex: number) => {
+      if (!current || current.type !== 'QUIZ' || saving) return;
+      if (picks[current.id]?.correct) return;
+      setSaving(true);
+
+      try {
+        const result = await api.answerCard(current.id, optionIndex);
+        setPicks((prev) => ({ ...prev, [current.id]: { index: optionIndex, correct: result.correct } }));
+        setStatuses((prev) => ({ ...prev, [current.id]: result.status }));
+        setProgress(result.deckProgress);
+        setProfile(result.profile);
+        if (result.correct) {
+          // Reveal the composed back (question + correct answer + explanation).
+          setDeck((d) =>
+            d ? { ...d, cards: d.cards.map((c) => (c.id === current.id ? { ...c, back: result.back ?? '' } : c)) } : d,
+          );
+          toast.xp(result.xpEarned, 'Card mastered');
+        }
+        celebrate.badges(result.newBadges);
+      } catch (err) {
+        toast.error(err instanceof ApiRequestError ? err.message : 'Could not check your answer');
+      } finally {
+        setSaving(false);
+      }
+    },
+    [current, saving, picks, setProfile, toast, celebrate],
   );
 
   const go = useCallback(
@@ -101,7 +143,7 @@ export function StudyPage() {
         case ' ':
         case 'Enter':
           event.preventDefault();
-          setFlipped((f) => !f);
+          toggleFlip();
           break;
         case 'ArrowRight':
           go(1);
@@ -124,7 +166,7 @@ export function StudyPage() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [go, mark]);
+  }, [go, mark, toggleFlip]);
 
   if (error) {
     return (
@@ -155,6 +197,7 @@ export function StudyPage() {
 
   const status = statuses[current.id] ?? 'NEW';
   const isLast = index === cards.length - 1;
+  const isQuiz = current.type === 'QUIZ';
 
   return (
     <main className="page">
@@ -177,15 +220,17 @@ export function StudyPage() {
 
       <div className="card-stage">
         <div
-          className={`flashcard${flipped ? ' is-flipped' : ''}`}
-          onClick={() => setFlipped((f) => !f)}
+          className={`flashcard${flipped ? ' is-flipped' : ''}${isQuiz ? ' flashcard--quiz' : ''}`}
+          onClick={toggleFlip}
           role="button"
           tabIndex={0}
           aria-label={flipped ? 'Card back. Press space to flip to the front.' : 'Card front. Press space to flip.'}
           onKeyDown={(event) => {
+            // Keys pressed on the radios belong to the radios, not to the flip.
+            if (event.target !== event.currentTarget) return;
             if (event.key === 'Enter' || event.key === ' ') {
               event.preventDefault();
-              setFlipped((f) => !f);
+              toggleFlip();
             }
           }}
         >
@@ -196,9 +241,66 @@ export function StudyPage() {
               <span>{deck.name}</span>
               {current.sourceSlide && <span>· Slide {current.sourceSlide}</span>}
             </div>
-            <RichText as="h2" className="flashcard-title" html={current.front} />
+            <RichText
+              as="h2"
+              className={`flashcard-title${isQuiz ? ' flashcard-title--quiz' : ''}`}
+              html={current.front}
+            />
+
+            {isQuiz && (
+              <div
+                className="card-quiz-options"
+                role="radiogroup"
+                aria-label="Answers"
+                onClick={(event) => event.stopPropagation()}
+              >
+                {current.options.map((option, i) => {
+                  const picked = currentPick?.index === i;
+                  const state = picked ? (currentPick.correct ? 'is-correct' : 'is-wrong') : '';
+                  return (
+                    <label
+                      key={i}
+                      className={`card-quiz-option ${state}${saving ? ' is-busy' : ''}`}
+                      data-testid={`quiz-option-${i}`}
+                    >
+                      <input
+                        type="radio"
+                        name={`quiz-${current.id}`}
+                        checked={picked}
+                        disabled={saving || currentPick?.correct === true}
+                        onChange={() => void answer(i)}
+                      />
+                      <span className="card-quiz-option-text">{option}</span>
+                      {state === 'is-correct' && (
+                        <span className="card-quiz-mark card-quiz-mark--ok" role="img" aria-label="Correct">
+                          ✓
+                        </span>
+                      )}
+                      {state === 'is-wrong' && (
+                        <span className="card-quiz-mark card-quiz-mark--bad" role="img" aria-label="Incorrect">
+                          ✗
+                        </span>
+                      )}
+                    </label>
+                  );
+                })}
+              </div>
+            )}
+
             <div className="flashcard-hint">
-              <span aria-hidden="true">↻</span> Click or press Space to reveal
+              {!isQuiz ? (
+                <>
+                  <span aria-hidden="true">↻</span> Click or press Space to reveal
+                </>
+              ) : currentPick?.correct ? (
+                <>
+                  <span aria-hidden="true">↻</span> Correct! Click the card to see the explanation
+                </>
+              ) : currentPick ? (
+                'Not quite — try another answer'
+              ) : (
+                'Pick an answer'
+              )}
             </div>
           </div>
 
@@ -268,15 +370,17 @@ export function StudyPage() {
         >
           🔁 Still learning
         </button>
-        <button
-          type="button"
-          className="btn btn--success"
-          onClick={() => void mark('KNOWN', true)}
-          disabled={saving}
-          title="Shortcut: K"
-        >
-          ✓ I know this
-        </button>
+        {!isQuiz && (
+          <button
+            type="button"
+            className="btn btn--success"
+            onClick={() => void mark('KNOWN', true)}
+            disabled={saving}
+            title="Shortcut: K"
+          >
+            ✓ I know this
+          </button>
+        )}
       </div>
 
       {isLast && progress && (

@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { prisma } from '../lib/prisma.js';
 import { HttpError, asyncHandler } from '../lib/errors.js';
 import { serializeCard, serializeSubSection } from '../lib/serialize.js';
+import { assertValidQuiz, composeQuizBack } from '../lib/quizCard.js';
 import { summarize } from '../lib/progress.js';
 import { statusMap, statusesFor } from '../lib/progressQuery.js';
 import { resolvePlayerId } from '../lib/player.js';
@@ -162,7 +163,8 @@ subSectionsRouter.get(
           quizQuestionCount: sub._count.questions,
           progress: summarize(statusesFor(ids, map), ids.length),
         }),
-        cards: sub.cards.map((c) => serializeCard(c, map.get(c.id) ?? 'NEW')),
+        // `?manage=1` is the Manage board asking for full quiz data (answers included).
+        cards: sub.cards.map((c) => serializeCard(c, map.get(c.id) ?? 'NEW', req.query.manage === '1')),
       },
     });
   }),
@@ -250,12 +252,21 @@ subSectionsRouter.delete(
 /* Cards within a sub-section                                          */
 /* ------------------------------------------------------------------ */
 
-const createCardSchema = z.object({
-  front: z.string().trim().min(1, 'Front text is required').max(20000),
-  back: z.string().trim().min(1, 'Back text is required').max(300000),
-  notes: z.string().trim().max(5000).nullish(),
-  bullets: z.array(z.string().trim().max(500)).max(20).optional(),
-});
+const createCardSchema = z
+  .object({
+    type: z.enum(['TEXT', 'QUIZ']).default('TEXT'),
+    front: z.string().trim().min(1, 'Front text is required').max(20000),
+    back: z.string().trim().max(300000).optional(),
+    notes: z.string().trim().max(5000).nullish(),
+    bullets: z.array(z.string().trim().max(500)).max(20).optional(),
+    options: z.array(z.string().trim().max(500)).max(6).optional(),
+    correctIndex: z.number().int().min(0).optional(),
+    explanation: z.string().trim().max(50000).nullish(),
+  })
+  .refine((v) => v.type === 'QUIZ' || (v.back !== undefined && v.back.length > 0), {
+    message: 'Back text is required',
+    path: ['back'],
+  });
 
 /** GET /api/subsections/:id/cards */
 subSectionsRouter.get(
@@ -270,7 +281,7 @@ subSectionsRouter.get(
     });
 
     const map = await statusMap(playerId, cards.map((c) => c.id));
-    res.json({ data: cards.map((c) => serializeCard(c, map.get(c.id) ?? 'NEW')) });
+    res.json({ data: cards.map((c) => serializeCard(c, map.get(c.id) ?? 'NEW', req.query.manage === '1')) });
   }),
 );
 
@@ -287,18 +298,26 @@ subSectionsRouter.post(
       select: { order: true },
     });
 
+    const quiz = input.type === 'QUIZ' ? input : null;
+    if (quiz) assertValidQuiz(quiz.options ?? [], quiz.correctIndex);
+
     const card = await prisma.card.create({
       data: {
         subSectionId: sub.id,
+        type: input.type,
         front: input.front,
-        back: input.back,
-        notes: input.notes ?? null,
-        bullets: JSON.stringify(input.bullets ?? []),
+        back:
+          quiz && quiz.correctIndex !== undefined
+            ? composeQuizBack(input.front, quiz.options ?? [], quiz.correctIndex, quiz.explanation)
+            : input.back ?? '',
+        ...(quiz ? { options: JSON.stringify(quiz.options), correctIndex: quiz.correctIndex, explanation: quiz.explanation ?? null } : {}),
+        notes: quiz ? null : input.notes ?? null,
+        bullets: JSON.stringify(quiz ? [] : input.bullets ?? []),
         order: (last?.order ?? -1) + 1,
       },
     });
 
-    res.status(201).json({ data: serializeCard(card, 'NEW') });
+    res.status(201).json({ data: serializeCard(card, 'NEW', true) });
   }),
 );
 

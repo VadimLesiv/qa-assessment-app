@@ -339,6 +339,133 @@ describe('cards', () => {
   });
 });
 
+describe('quiz cards', () => {
+  const quizBody = {
+    type: 'QUIZ',
+    front: '<p>Which technique tests the edges?</p>',
+    options: ['Equivalence partitioning', 'Boundary value analysis', 'Decision table'],
+    correctIndex: 1,
+    explanation: '<p>Edges are where defects cluster.</p>',
+  };
+
+  async function makeQuizCard() {
+    const { deckId } = await makeDeck();
+    const created = await api().post(`/api/subsections/${deckId}/cards`).send(quizBody).expect(201);
+    return { deckId, id: created.body.data.id as string };
+  }
+
+  it('defaults to a TEXT card', async () => {
+    const { deckId } = await makeDeck();
+    const created = await api().post(`/api/subsections/${deckId}/cards`).send({ front: 'F', back: 'B' }).expect(201);
+    expect(created.body.data.type).toBe('TEXT');
+    expect(created.body.data.options).toEqual([]);
+  });
+
+  it('creates a quiz card and composes the back from question, correct answer and explanation', async () => {
+    const { deckId } = await makeDeck();
+    const created = await api().post(`/api/subsections/${deckId}/cards`).send(quizBody).expect(201);
+
+    // The author (Manage board) sees everything.
+    const card = created.body.data;
+    expect(card.type).toBe('QUIZ');
+    expect(card.correctIndex).toBe(1);
+    expect(card.back).toContain('Which technique tests the edges?');
+    expect(card.back).toContain('Boundary value analysis');
+    expect(card.back).not.toContain('Decision table');
+    expect(card.back).toContain('Edges are where defects cluster.');
+  });
+
+  it('rejects invalid quiz cards', async () => {
+    const { deckId } = await makeDeck();
+    const post = (body: object) => api().post(`/api/subsections/${deckId}/cards`).send(body);
+
+    await post({ ...quizBody, options: ['only one'], correctIndex: 0 }).expect(400);
+    await post({ ...quizBody, correctIndex: 3 }).expect(400);
+    await post({ ...quizBody, correctIndex: undefined }).expect(400);
+    await post({ ...quizBody, options: ['a', '  '] }).expect(400);
+    await post({ ...quizBody, options: ['1', '2', '3', '4', '5', '6', '7'] }).expect(400);
+  });
+
+  it('never sends the answer, back or explanation to a learner', async () => {
+    const { deckId, id } = await makeQuizCard();
+
+    const deck = await api().get(`/api/subsections/${deckId}`).expect(200);
+    const learnerCard = deck.body.data.cards[0];
+    expect(learnerCard.id).toBe(id);
+    expect(learnerCard.options).toHaveLength(3);
+    expect(learnerCard.back).toBe('');
+    expect(learnerCard.correctIndex).toBeUndefined();
+    expect(learnerCard.explanation).toBeUndefined();
+
+    const list = await api().get(`/api/subsections/${deckId}/cards`).expect(200);
+    expect(list.body.data[0].correctIndex).toBeUndefined();
+    const single = await api().get(`/api/cards/${id}`).expect(200);
+    expect(JSON.stringify(single.body)).not.toContain('Boundary value analysis</strong>');
+    expect(single.body.data.correctIndex).toBeUndefined();
+
+    // The Manage board asks for the full card.
+    const manage = await api().get(`/api/subsections/${deckId}?manage=1`).expect(200);
+    expect(manage.body.data.cards[0].correctIndex).toBe(1);
+    expect(manage.body.data.cards[0].explanation).toContain('Edges are where defects cluster.');
+  });
+
+  it('a wrong answer reveals nothing and does not pass the card', async () => {
+    const { id } = await makeQuizCard();
+
+    const wrong = await api().post(`/api/cards/${id}/answer`).send({ selectedIndex: 0 }).expect(200);
+    expect(wrong.body.data.correct).toBe(false);
+    expect(wrong.body.data.status).toBe('LEARNING');
+    expect(wrong.body.data.correctIndex).toBeUndefined();
+    expect(wrong.body.data.back).toBeUndefined();
+    expect(wrong.body.data.explanation).toBeUndefined();
+    expect(wrong.body.data.deckProgress.known).toBe(0);
+  });
+
+  it('a correct answer passes the card, awards XP once and reveals the back', async () => {
+    const { id } = await makeQuizCard();
+
+    const right = await api().post(`/api/cards/${id}/answer`).send({ selectedIndex: 1 }).expect(200);
+    expect(right.body.data.correct).toBe(true);
+    expect(right.body.data.status).toBe('KNOWN');
+    expect(right.body.data.correctIndex).toBe(1);
+    expect(right.body.data.back).toContain('Boundary value analysis');
+    expect(right.body.data.xpEarned).toBe(20); // first flip + mastery
+    expect(right.body.data.deckProgress.percent).toBe(100);
+
+    const again = await api().post(`/api/cards/${id}/answer`).send({ selectedIndex: 1 }).expect(200);
+    expect(again.body.data.xpEarned).toBe(0);
+
+    // A later wrong guess does not demote a passed card.
+    const wrongAfter = await api().post(`/api/cards/${id}/answer`).send({ selectedIndex: 0 }).expect(200);
+    expect(wrongAfter.body.data.status).toBe('KNOWN');
+  });
+
+  it('cannot be passed by self-marking, and out-of-range or text-card answers are rejected', async () => {
+    const { deckId, id } = await makeQuizCard();
+
+    await api().put(`/api/cards/${id}/progress`).send({ status: 'KNOWN', flipped: true }).expect(400);
+    await api().put(`/api/cards/${id}/progress`).send({ status: 'LEARNING', flipped: true }).expect(200);
+    await api().post(`/api/cards/${id}/answer`).send({ selectedIndex: 3 }).expect(400);
+
+    const text = await api().post(`/api/subsections/${deckId}/cards`).send({ front: 'F', back: 'B' }).expect(201);
+    await api().post(`/api/cards/${text.body.data.id}/answer`).send({ selectedIndex: 0 }).expect(400);
+  });
+
+  it('recomposes the back when a quiz card is edited', async () => {
+    const { id } = await makeQuizCard();
+
+    const updated = await api()
+      .put(`/api/cards/${id}`)
+      .send({ correctIndex: 2, explanation: null })
+      .expect(200);
+    expect(updated.body.data.correctIndex).toBe(2);
+    expect(updated.body.data.back).toContain('Decision table');
+    expect(updated.body.data.back).not.toContain('Edges are where defects cluster.');
+
+    await api().put(`/api/cards/${id}`).send({ options: ['a'], correctIndex: 0 }).expect(400);
+  });
+});
+
 describe('card progress and XP', () => {
   it('awards XP for a first flip and for mastering a card', async () => {
     const { deckId } = await makeDeck();
