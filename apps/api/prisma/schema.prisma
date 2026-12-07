@@ -69,6 +69,14 @@ model Card {
   notes        String?
   /// JSON-encoded string[] of bullet points.
   bullets      String   @default("[]")
+  /// "TEXT" | "QUIZ". Quiz cards: `front` is the question, `back` is the composed answer view.
+  type         String   @default("TEXT")
+  /// QUIZ only: JSON-encoded string[] of answer options (correct + wrong).
+  options      String   @default("[]")
+  /// QUIZ only: index into `options`. Never sent to learners before grading.
+  correctIndex Int?
+  /// QUIZ only: rich-text explanation shown after a correct answer.
+  explanation  String?
   sourceSlide  Int?
   order        Int      @default(0)
   createdAt    DateTime @default(now())

@@ -24,14 +24,26 @@ export function parseStringArray(raw: string | null | undefined): string[] {
   }
 }
 
-export function serializeCard(card: Card, status?: CardStatus): CardDto {
+/**
+ * For QUIZ cards, `includeAnswer` must stay false on learner-facing reads: it
+ * withholds the back, notes, bullets, correct index and explanation, so the answer
+ * is not sitting in the network tab. The Manage board passes true (`?manage=1`);
+ * the app has no roles, so this is anti-peeking, not an access boundary.
+ */
+export function serializeCard(card: Card, status?: CardStatus, includeAnswer = false): CardDto {
+  const hidden = card.type === 'QUIZ' && !includeAnswer;
   return {
     id: card.id,
     subSectionId: card.subSectionId,
+    type: card.type === 'QUIZ' ? 'QUIZ' : 'TEXT',
     front: card.front,
-    back: card.back,
-    notes: card.notes,
-    bullets: parseStringArray(card.bullets),
+    back: hidden ? '' : card.back,
+    options: parseStringArray(card.options),
+    notes: hidden ? null : card.notes,
+    bullets: hidden ? [] : parseStringArray(card.bullets),
+    ...(card.type === 'QUIZ' && includeAnswer
+      ? { correctIndex: card.correctIndex, explanation: card.explanation }
+      : {}),
     sourceSlide: card.sourceSlide,
     order: card.order,
     createdAt: card.createdAt.toISOString(),

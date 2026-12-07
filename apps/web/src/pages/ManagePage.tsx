@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import type { DragEvent, KeyboardEvent } from 'react';
-import type { Card, ImportPreview, Section, SectionTrack, SubSection, Track } from '@qa/shared';
+import type { Card, CardType, ImportPreview, Section, SectionTrack, SubSection, Track } from '@qa/shared';
 import { api, ApiRequestError } from '../lib/api';
 import { plural, trackPillStyle } from '../lib/format';
 import { moveCard, moveDeck, moveSection } from '../lib/reorder';
@@ -14,7 +14,37 @@ import { useToast } from '../components/Toast';
 type SectionDraft = { id?: string; name: string; track: SectionTrack; description: string; icon: string; accent: string };
 type TrackDraft = { id?: string; name: string; blurb: string; icon: string; color: string };
 type DeckDraft = { id?: string; sectionId: string; name: string; description: string };
-type CardDraft = { id?: string; front: string; back: string; hadBullets?: boolean };
+type CardDraft = {
+  id?: string;
+  type: CardType;
+  front: string;
+  back: string;
+  hadBullets?: boolean;
+  /** Quiz only. */
+  options: string[];
+  correctIndex: number;
+  explanation: string;
+};
+
+const MIN_QUIZ_OPTIONS = 2;
+const MAX_QUIZ_OPTIONS = 6;
+
+const emptyCard = (type: CardType = 'TEXT'): CardDraft => ({
+  type,
+  front: '',
+  back: '',
+  options: ['', ''],
+  correctIndex: 0,
+  explanation: '',
+});
+
+/** A quiz card is savable with a question, 2-6 filled answers and a valid correct pick. */
+const quizReady = (d: CardDraft) =>
+  hasContent(d.front) &&
+  d.options.length >= MIN_QUIZ_OPTIONS &&
+  d.options.every((o) => o.trim().length > 0) &&
+  d.correctIndex >= 0 &&
+  d.correctIndex < d.options.length;
 
 /** What the user picked up. Decks remember their origin so a move can be named. */
 type Drag =
@@ -92,7 +122,7 @@ export function ManagePage() {
   };
 
   const refreshOpenDeck = async (deckId: string) => {
-    const cards = await api.listCards(deckId);
+    const cards = await api.listCards(deckId, { manage: true });
     setOpenDeck((current) => (current && current.deck.id === deckId ? { ...current, cards } : current));
   };
 
@@ -519,7 +549,7 @@ export function ManagePage() {
                                       setOpenDeck(null);
                                       return;
                                     }
-                                    const cards = await api.listCards(deck.id);
+                                    const cards = await api.listCards(deck.id, { manage: true });
                                     setOpenDeck({ deck, cards });
                                   }}
                                 >
@@ -568,7 +598,7 @@ export function ManagePage() {
               <button
                 type="button"
                 className="btn btn--primary btn--sm"
-                onClick={() => setCardDraft({ front: '', back: '' })}
+                onClick={() => setCardDraft(emptyCard())}
               >
                 ＋ Add card
               </button>
@@ -616,11 +646,20 @@ export function ManagePage() {
                     <span style={{ color: 'var(--text-3)', fontWeight: 700, minWidth: 26 }}>{i + 1}</span>
                     <div className="deck-row-body">
                       <div className="deck-row-name" style={{ fontSize: 14 }}>
+                        {card.type === 'QUIZ' && <span className="card-type-badge">Quiz</span>}
                         {htmlToText(card.front)}
                       </div>
                       <div className="deck-row-meta">
-                        {htmlToText(card.back).slice(0, 110)}
-                        {htmlToText(card.back).length > 110 ? '…' : ''}
+                        {card.type === 'QUIZ' ? (
+                          <>
+                            {card.options.length} answers · correct: {card.options[card.correctIndex ?? 0]}
+                          </>
+                        ) : (
+                          <>
+                            {htmlToText(card.back).slice(0, 110)}
+                            {htmlToText(card.back).length > 110 ? '…' : ''}
+                          </>
+                        )}
                       </div>
                     </div>
                     <div className="row" style={{ gap: 6 }}>
@@ -629,6 +668,7 @@ export function ManagePage() {
                         className="btn btn--sm"
                         onClick={() =>
                           setCardDraft({
+                            ...emptyCard(card.type),
                             id: card.id,
                             front: toHtml(card.front),
                             // Bullets are no longer edited separately; fold any into the back.
@@ -638,6 +678,13 @@ export function ManagePage() {
                                   .join('')}</ul>`
                               : toHtml(card.back),
                             hadBullets: card.bullets.length > 0,
+                            ...(card.type === 'QUIZ'
+                              ? {
+                                  options: card.options.length ? card.options : ['', ''],
+                                  correctIndex: card.correctIndex ?? 0,
+                                  explanation: toHtml(card.explanation ?? ''),
+                                }
+                              : {}),
                           })
                         }
                       >
@@ -794,16 +841,29 @@ export function ManagePage() {
               <button
                 type="button"
                 className="btn btn--primary"
-                disabled={busy || !hasContent(cardDraft.front) || !hasContent(cardDraft.back)}
+                disabled={
+                  busy ||
+                  (cardDraft.type === 'QUIZ'
+                    ? !quizReady(cardDraft)
+                    : !hasContent(cardDraft.front) || !hasContent(cardDraft.back))
+                }
                 onClick={() =>
                   void run(async () => {
-                    const payload = {
-                      front: sanitizeHtml(cardDraft.front),
-                      back: sanitizeHtml(cardDraft.back),
-                      ...(cardDraft.hadBullets ? { bullets: [] } : {}),
+                    const isQuiz = cardDraft.type === 'QUIZ';
+                    const quizFields = {
+                      options: cardDraft.options.map((o) => o.trim()),
+                      correctIndex: cardDraft.correctIndex,
+                      explanation: hasContent(cardDraft.explanation) ? sanitizeHtml(cardDraft.explanation) : null,
                     };
+                    const payload = isQuiz
+                      ? { front: sanitizeHtml(cardDraft.front), ...quizFields }
+                      : {
+                          front: sanitizeHtml(cardDraft.front),
+                          back: sanitizeHtml(cardDraft.back),
+                          ...(cardDraft.hadBullets ? { bullets: [] } : {}),
+                        };
                     if (cardDraft.id) await api.updateCard(cardDraft.id, payload);
-                    else await api.createCard(openDeck.deck.id, payload);
+                    else await api.createCard(openDeck.deck.id, { type: cardDraft.type, ...payload });
                     await refreshOpenDeck(openDeck.deck.id);
                     setCardDraft(null);
                   }, cardDraft.id ? 'Card updated' : 'Card added')
@@ -815,25 +875,127 @@ export function ManagePage() {
           }
         >
           <div className="stack">
-            <div className="field">
-              <span className="field-label">Front — the question</span>
-              <RichTextEditor
-                label="Front — the question"
-                value={cardDraft.front}
-                autoFocus
-                placeholder="What is boundary value analysis?"
-                onChange={(front) => setCardDraft((d) => (d ? { ...d, front } : d))}
-              />
-            </div>
-            <div className="field">
-              <span className="field-label">Back — the answer</span>
-              <RichTextEditor
-                label="Back — the answer"
-                value={cardDraft.back}
-                placeholder="Testing at the edges of each equivalence partition…"
-                onChange={(back) => setCardDraft((d) => (d ? { ...d, back } : d))}
-              />
-            </div>
+            {!cardDraft.id && (
+              <div className="field">
+                <span className="field-label">Card type</span>
+                <div className="card-type-picker" role="radiogroup" aria-label="Card type">
+                  {(['TEXT', 'QUIZ'] as const).map((t) => (
+                    <label key={t} className={`card-type-option${cardDraft.type === t ? ' is-selected' : ''}`}>
+                      <input
+                        type="radio"
+                        name="card-type"
+                        value={t}
+                        checked={cardDraft.type === t}
+                        onChange={() => setCardDraft((d) => (d ? { ...d, type: t } : d))}
+                      />
+                      {t === 'TEXT' ? 'Text' : 'Quiz'}
+                    </label>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {cardDraft.type === 'QUIZ' ? (
+              <>
+                <div className="field">
+                  <span className="field-label">Question</span>
+                  <RichTextEditor
+                    label="Question"
+                    value={cardDraft.front}
+                    autoFocus
+                    placeholder="Which technique tests the edges of each partition?"
+                    onChange={(front) => setCardDraft((d) => (d ? { ...d, front } : d))}
+                  />
+                </div>
+                <div className="field">
+                  <span className="field-label">Answers — select the correct one</span>
+                  <div className="stack" style={{ gap: 8 }}>
+                    {cardDraft.options.map((option, i) => (
+                      <div key={i} className="row" style={{ gap: 8 }}>
+                        <input
+                          type="radio"
+                          name="correct-option"
+                          aria-label={`Mark answer ${i + 1} as correct`}
+                          checked={cardDraft.correctIndex === i}
+                          onChange={() => setCardDraft((d) => (d ? { ...d, correctIndex: i } : d))}
+                        />
+                        <input
+                          className="input"
+                          style={{ flex: 1 }}
+                          aria-label={`Answer ${i + 1}`}
+                          placeholder={`Answer ${i + 1}`}
+                          value={option}
+                          maxLength={500}
+                          onChange={(e) =>
+                            setCardDraft((d) =>
+                              d ? { ...d, options: d.options.map((o, j) => (j === i ? e.target.value : o)) } : d,
+                            )
+                          }
+                        />
+                        <button
+                          type="button"
+                          className="btn btn--ghost btn--sm"
+                          aria-label={`Remove answer ${i + 1}`}
+                          disabled={cardDraft.options.length <= MIN_QUIZ_OPTIONS}
+                          onClick={() =>
+                            setCardDraft((d) => {
+                              if (!d) return d;
+                              const options = d.options.filter((_, j) => j !== i);
+                              const correctIndex =
+                                d.correctIndex === i ? 0 : d.correctIndex > i ? d.correctIndex - 1 : d.correctIndex;
+                              return { ...d, options, correctIndex };
+                            })
+                          }
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    ))}
+                    {cardDraft.options.length < MAX_QUIZ_OPTIONS && (
+                      <button
+                        type="button"
+                        className="btn btn--sm"
+                        style={{ alignSelf: 'flex-start' }}
+                        onClick={() => setCardDraft((d) => (d ? { ...d, options: [...d.options, ''] } : d))}
+                      >
+                        ＋ Add answer
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <div className="field">
+                  <span className="field-label">Explanation (optional) — shown after a correct answer</span>
+                  <RichTextEditor
+                    label="Explanation"
+                    value={cardDraft.explanation}
+                    placeholder="Why this answer is right…"
+                    onChange={(explanation) => setCardDraft((d) => (d ? { ...d, explanation } : d))}
+                  />
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="field">
+                  <span className="field-label">Front — the question</span>
+                  <RichTextEditor
+                    label="Front — the question"
+                    value={cardDraft.front}
+                    autoFocus
+                    placeholder="What is boundary value analysis?"
+                    onChange={(front) => setCardDraft((d) => (d ? { ...d, front } : d))}
+                  />
+                </div>
+                <div className="field">
+                  <span className="field-label">Back — the answer</span>
+                  <RichTextEditor
+                    label="Back — the answer"
+                    value={cardDraft.back}
+                    placeholder="Testing at the edges of each equivalence partition…"
+                    onChange={(back) => setCardDraft((d) => (d ? { ...d, back } : d))}
+                  />
+                </div>
+              </>
+            )}
           </div>
         </Modal>
       )}

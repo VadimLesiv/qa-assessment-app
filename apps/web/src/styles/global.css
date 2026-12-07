@@ -852,6 +852,125 @@ button {
   letter-spacing: 0.005em;
 }
 
+/* Quiz cards: the question is plain weight, never bold. */
+.flashcard--quiz {
+  min-height: 520px;
+}
+
+.flashcard-title--quiz,
+.flashcard-title--quiz b,
+.flashcard-title--quiz strong {
+  font-size: 26px;
+  font-weight: 400;
+  line-height: 1.3;
+}
+
+.card-quiz-options {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 20px;
+  cursor: default;
+}
+
+.card-quiz-option {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border-radius: var(--radius);
+  background: #fff;
+  border: 2px solid var(--surface-border);
+  color: var(--text-1);
+  font-size: 16px;
+  font-weight: 400;
+  cursor: pointer;
+  transition: border-color 0.16s, background 0.16s;
+}
+
+.card-quiz-option:hover {
+  border-color: var(--accent-bright);
+  background: var(--bg-2);
+}
+
+.card-quiz-option input[type='radio'] {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  accent-color: var(--accent);
+}
+
+.card-quiz-option-text {
+  flex: 1;
+}
+
+.card-quiz-option.is-correct {
+  border-color: var(--emerald);
+  background: rgba(13, 122, 87, 0.1);
+}
+
+.card-quiz-option.is-correct input[type='radio'] {
+  accent-color: var(--emerald);
+}
+
+.card-quiz-option.is-wrong {
+  border-color: var(--rose);
+  background: rgba(191, 53, 80, 0.08);
+}
+
+.card-quiz-option.is-wrong input[type='radio'] {
+  accent-color: var(--rose);
+}
+
+.card-quiz-mark {
+  font-size: 20px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.card-quiz-mark--ok {
+  color: var(--emerald);
+}
+
+.card-quiz-mark--bad {
+  color: var(--rose);
+}
+
+/* Manage board: card type picker and list badge. */
+.card-type-picker {
+  display: flex;
+  gap: 10px;
+}
+
+.card-type-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  border-radius: var(--radius);
+  border: 2px solid var(--surface-border);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.card-type-option.is-selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.card-type-badge {
+  display: inline-block;
+  margin-right: 8px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
 .flashcard-body {
   font-size: 17px;
   line-height: 1.65;

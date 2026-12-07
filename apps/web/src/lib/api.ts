@@ -4,6 +4,7 @@ import type {
   Badge,
   Card,
   CardStatus,
+  CardAnswerResult,
   CreateCardInput,
   CreateSectionInput,
   CreateSubSectionInput,
@@ -133,7 +134,9 @@ export const api = {
 
   listSubSections: (sectionId: string) => request<SubSection[]>(`/sections/${sectionId}/subsections`),
 
-  getSubSection: (id: string) => request<SubSection & { cards: Card[] }>(`/subsections/${id}`),
+  /** `manage: true` also returns quiz answers/explanations, for the Manage board only. */
+  getSubSection: (id: string, opts: { manage?: boolean } = {}) =>
+    request<SubSection & { cards: Card[] }>(`/subsections/${id}${opts.manage ? '?manage=1' : ''}`),
 
   createSubSection: (sectionId: string, input: CreateSubSectionInput) =>
     request<SubSection>(`/sections/${sectionId}/subsections`, {
@@ -157,7 +160,8 @@ export const api = {
   /* Cards                                                             */
   /* ---------------------------------------------------------------- */
 
-  listCards: (subSectionId: string) => request<Card[]>(`/subsections/${subSectionId}/cards`),
+  listCards: (subSectionId: string, opts: { manage?: boolean } = {}) =>
+    request<Card[]>(`/subsections/${subSectionId}/cards${opts.manage ? '?manage=1' : ''}`),
 
   getCard: (id: string) => request<Card>(`/cards/${id}`),
 
@@ -186,6 +190,10 @@ export const api = {
       profile: PlayerProfile;
       newBadges: Badge[];
     }>(`/cards/${id}/progress`, { method: 'PUT', body: JSON.stringify({ status, flipped }) }),
+
+  /** Server-side grading of a QUIZ card. A wrong answer reveals nothing. */
+  answerCard: (id: string, selectedIndex: number) =>
+    request<CardAnswerResult>(`/cards/${id}/answer`, { method: 'POST', body: JSON.stringify({ selectedIndex }) }),
 
   /* ---------------------------------------------------------------- */
   /* PowerPoint import                                                 */
